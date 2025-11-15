@@ -1,22 +1,17 @@
-use super::local_config::{DROPBOX_KEY, DROPBOX_SECRET};
-
-const DROPBOX_AUTH_URL: &str = "https://www.dropbox.com/oauth2/authorize?response_type=code";
-const SERVER_URL: &str = "http://localhost:53682";
+use super::local_config::{FIREBASE_API_KEY, FIREBASE_AUTH_DOMAIN, FIREBASE_PROJECT_ID};
 
 pub struct AppConfig {
-    pub client_id: String,
-    pub client_secret: String,
-    pub dropbox_auth_url: String,
-    pub server_url: String,
+    pub api_key: String,
+    pub project_id: String,
+    pub auth_domain: String,
 }
 
 impl AppConfig {
     pub fn init() -> Self {
         AppConfig {
-            client_id: DROPBOX_KEY.to_string(),
-            client_secret: DROPBOX_SECRET.to_string(),
-            dropbox_auth_url: DROPBOX_AUTH_URL.to_string(),
-            server_url: SERVER_URL.to_string(),
+            api_key: FIREBASE_API_KEY.to_string(),
+            project_id: FIREBASE_PROJECT_ID.to_string(),
+            auth_domain: FIREBASE_AUTH_DOMAIN.to_string(),
         }
     }
 }

@@ -1,75 +1,110 @@
 use std::{thread, time::Duration};
+use firestore::*;
+use serde::{Deserialize, Serialize};
 
 use crate::{
-    api::dropbox,
+    config::globals::CONFIG,
     models::clipboard::{SharedClipboard, SharedLastClip, StartClipboardWatcherInfo},
-    services::clipboard_service,
+    services::{auth_service, clipboard_service},
 };
 
-use super::auth_service;
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ClipboardDoc {
+    content: String,
+    timestamp: i64,
+    device_id: String,
+}
 
-pub fn start_dropbox_file_watch(info: StartClipboardWatcherInfo) {
+pub fn start_firestore_watch(info: StartClipboardWatcherInfo) {
     let file_pushed = info.file_pushed.clone();
     let clipboard = info.clipboard.clone();
     let last_clipboard = info.last_clipboard.clone();
 
     thread::spawn(move || {
-        let token = auth_service::get_token().unwrap_or_default();
-
-        if token.is_empty() {
-            thread::sleep(Duration::from_secs(5));
-            start_dropbox_file_watch(info);
-            return;
-        }
-
-        let get_file_response = dropbox::get_clipboard_file(token).unwrap();
-        let mut cursor = get_file_response.cursor;
-
-        loop {
-            let result = dropbox::longpoll(&cursor).unwrap();
-
-            let mut file_pushed = file_pushed.lock().unwrap();
-            if *file_pushed {
-                wait_for_backoff(result.backoff);
-                *file_pushed = false;
-                update_cursor(None, &mut cursor);
-                continue;
+        let token_data = match auth_service::get_token_data() {
+            Ok(data) => data,
+            Err(_) => {
+                thread::sleep(Duration::from_secs(5));
+                start_firestore_watch(info);
+                return;
             }
+        };
 
-            if result.changes {
-                handle_file_change(&mut cursor, clipboard.clone(), last_clipboard.clone());
+        let user_id = token_data.user_id.clone();
+        let device_id = token_data.device_id.clone();
+
+        // Start Tokio runtime for async Firestore listener
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async move {
+            loop {
+                match listen_to_firestore(
+                    &user_id,
+                    &device_id,
+                    clipboard.clone(),
+                    last_clipboard.clone(),
+                    file_pushed.clone(),
+                )
+                .await
+                {
+                    Ok(_) => {}
+                    Err(e) => {
+                        eprintln!("Firestore listener error: {}", e);
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                    }
+                }
             }
-
-            wait_for_backoff(result.backoff);
-        }
+        });
     });
 }
 
-fn handle_file_change(
-    cursor: &mut String,
+async fn listen_to_firestore(
+    user_id: &str,
+    device_id: &str,
     clipboard: SharedClipboard,
     last_clipboard: SharedLastClip,
-) {
-    let token = auth_service::get_token().unwrap();
-    let file_content = dropbox::download_file(&token).unwrap();
+    file_pushed: std::sync::Arc<std::sync::Mutex<bool>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let db = FirestoreDb::new(&CONFIG.project_id).await?;
 
-    update_cursor(Some(&token), cursor);
+    let doc_path = format!("clipboards/{}", user_id);
 
-    clipboard_service::upadate_clipboard(clipboard, last_clipboard, &file_content);
-}
+    loop {
+        // Poll Firestore every second for changes (simpler than true listener)
+        tokio::time::sleep(Duration::from_secs(1)).await;
 
-fn wait_for_backoff(backoff: Option<u32>) {
-    if let Some(backoff) = backoff {
-        thread::sleep(Duration::from_secs(backoff as u64));
+        let mut file_pushed_guard = file_pushed.lock().unwrap();
+        if *file_pushed_guard {
+            *file_pushed_guard = false;
+            drop(file_pushed_guard);
+            continue;
+        }
+        drop(file_pushed_guard);
+
+        let doc_result: Result<Option<ClipboardDoc>, _> = db
+            .fluent()
+            .select()
+            .by_id_in("clipboards")
+            .obj()
+            .one(user_id)
+            .await;
+
+        match doc_result {
+            Ok(Some(doc)) => {
+                // Check if it's from a different device
+                if doc.device_id != device_id {
+                    clipboard_service::upadate_clipboard(
+                        clipboard.clone(),
+                        last_clipboard.clone(),
+                        &doc.content,
+                    );
+                }
+            }
+            Ok(None) => {
+                // Document doesn't exist yet
+            }
+            Err(e) => {
+                eprintln!("Error reading Firestore document: {}", e);
+            }
+        }
     }
-}
-
-fn update_cursor(token: Option<&String>, cursor: &mut String) {
-    let token = match token {
-        Some(token) => token,
-        None => &auth_service::get_token().unwrap(),
-    };
-
-    let file_response = dropbox::cursor_continue(&token, cursor).unwrap();
-    *cursor = file_response.cursor;
 }

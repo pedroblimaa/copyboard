@@ -1,4 +1,4 @@
-pub mod adapters;
+
 pub mod api;
 mod commands;
 pub mod config;
@@ -38,7 +38,7 @@ pub fn run() {
 fn setup_app(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     setup_tray(app)?;
 
-    auth_service::handle_auth(app);
+    auth_service::handle_auth();
     setup_clipboard();
 
     Ok(())
@@ -52,7 +52,7 @@ fn setup_clipboard() {
     };
 
     clipboard_service::start_clipboard_watcher(&clipboard_watcher_info);
-    cloud_service::start_dropbox_file_watch(clipboard_watcher_info);
+    cloud_service::start_firestore_watch(clipboard_watcher_info);
 }
 
 fn setup_tray(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {

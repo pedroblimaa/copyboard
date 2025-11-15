@@ -1,4 +1,4 @@
-use std::{env, error::Error, fs::{self, File}, io::{self, Write}, path::PathBuf};
+use std::{error::Error, fs, path::PathBuf};
 
 use crate::models::token::TokenData;
 
@@ -24,31 +24,10 @@ pub fn save_token_to_file(token: &TokenData) {
 pub fn get_token_from_file() -> Result<TokenData, Box<dyn Error>> {
     let config_dir = create_config_if_needed();
 
-    let config_file = config_dir
-        .join(TOKEN_FILE);
+    let config_file = config_dir.join(TOKEN_FILE);
 
     let file: String = fs::read_to_string(config_file)?;
     let token: TokenData = serde_json::from_str(&file)?;
 
     Ok(token)
-}
-
-pub fn load_html() -> Result<String, Box<dyn Error>> {
-    let path = PathBuf::from("html/oauth_success.html");
-
-    Ok(fs::read_to_string(&path).unwrap())
-}
-
-
-
-pub fn create_temp_file(content: &str) -> Result<File, io::Error> {
-    let temp_dir = env::temp_dir();
-    let temp_file_path = temp_dir.join("clipboard.txt");
-
-    let mut file = File::create(&temp_file_path)?;
-    file.write_all(content.as_bytes())?;
-
-    let opened_file = File::open(temp_file_path)?;
-
-    Ok(opened_file)
 }

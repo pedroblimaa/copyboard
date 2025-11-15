@@ -5,10 +5,9 @@ use std::{
 };
 
 use crate::{
-    api::dropbox,
+    api::firebase,
     models::clipboard::{SharedClipboard, SharedLastClip, StartClipboardWatcherInfo},
     services::auth_service,
-    utils::file_utils,
 };
 
 const CLIPBOARD_WATCHER_DELAY_MS: u64 = 500;
@@ -57,13 +56,29 @@ fn handle_clipboard_iteration(
 
     if last_text != current_text {
         *last_clipboard = current_text.clone();
-        let text_file = file_utils::create_temp_file(&last_clipboard).unwrap();
 
-        let token = auth_service::get_token().unwrap();
+        let token_data = match auth_service::get_token_data() {
+            Ok(data) => data,
+            Err(e) => {
+                eprintln!("Failed to get token data: {}", e);
+                return;
+            }
+        };
 
         let mut file_pushed = file_pushed.lock().unwrap();
         *file_pushed = true;
 
-        dropbox::upload_file(token, text_file);
+        match firebase::update_clipboard_document(
+            &token_data.user_id,
+            &last_clipboard,
+            &token_data.device_id,
+            &token_data.id_token,
+        ) {
+            Ok(_) => {}
+            Err(e) => {
+                eprintln!("Failed to update clipboard in Firestore: {}", e);
+                *file_pushed = false;
+            }
+        }
     }
 }
